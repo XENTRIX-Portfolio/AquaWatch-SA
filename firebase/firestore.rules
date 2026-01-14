@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Helper function to get user role
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    
+    // Helper function to check if user is admin or municipal staff
+    function isStaff() {
+      return isAuthenticated() && getUserRole() in ['municipal_staff', 'admin'];
+    }
+    
+    // Users can read their own data, staff can read all
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isStaff());
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow update: if isAuthenticated() && (request.auth.uid == userId || isStaff());
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Anyone can read leak reports, authenticated users can create
+    match /leakReports/{reportId} {
+      allow read: if true; // Public read for map visibility
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && (
+        request.auth.uid == resource.data.userId || 
+        isStaff()
+      );
+      allow delete: if isStaff();
+    }
+    
+    // Users can only read/write their own water usage
+    match /waterUsage/{userId}/{document=**} {
+      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Everyone can read challenges, admins can write
+    match /challenges/{challengeId} {
+      allow read: if true;
+      allow write: if isAuthenticated() && getUserRole() == 'admin';
+    }
+    
+    // Everyone can read municipalities, staff can write
+    match /municipalities/{municipalityId} {
+      allow read: if true;
+      allow write: if isAuthenticated() && isStaff();
+    }
+    
+    // Users can read notifications for their municipality/suburb
+    match /notifications/{notificationId} {
+      allow read: if true; // Public for push notifications
+      allow write: if isAuthenticated() && isStaff();
+    }
+    
+    // Leaderboard data (derived from users collection)
+    match /leaderboards/{municipalityId} {
+      allow read: if true;
+      allow write: if isAuthenticated() && getUserRole() == 'admin';
+    }
+  }
+}
